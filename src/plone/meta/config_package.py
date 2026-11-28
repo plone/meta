@@ -20,6 +20,7 @@ import sys
 import tomlkit
 import validate_pyproject
 import yaml
+import zlib
 
 META_HINT = """\
 # Generated from:
@@ -194,6 +195,7 @@ class PackageConfiguration:
 
         with change_dir(self.path):
             server_url = git_server_url()
+        self.server_url = server_url
         self.is_github = "github" in server_url
         self.is_gitlab = "gitlab" in server_url
         if not self.is_github and not self.is_gitlab:
@@ -710,6 +712,26 @@ class PackageConfiguration:
             return False
         return self.cfg_option("github", "auto_update", True) is not False
 
+    @property
+    def auto_update_schedule(self):
+        """Saturday cron schedule for the auto-update workflow.
+
+        The minute and hour come from the repository name, so that the
+        repositories do not all start their runs, and their CI, at once.
+        Saturday between 04:00 and 15:59 UTC, never on the hour.
+        The name comes from the origin URL and not from the folder, so a
+        clone in a folder with another name gives the same schedule.
+        """
+        name = self.server_url.rstrip("/").rpartition("/")[2].rpartition(":")[2]
+        name = name.removesuffix(".git")
+        number = zlib.crc32(name.encode())
+        minute = 1 + number % 59
+        hour = 4 + (number // 59) % 12
+        return {
+            "cron": f"{minute} {hour} * * 6",
+            "time": f"{hour:02d}:{minute:02d}",
+        }
+
     def _detect_pkg_resources_namespace(self):
         """Dynamically find out if package uses pkg_resources namespaces."""
         for file_obj in self.path.glob("src/*/__init__.py"):
@@ -790,12 +812,14 @@ class PackageConfiguration:
                     "auto-update.yml.j2",
                     destination=auto_update_file,
                     ref=options["ref"],
+                    **self.auto_update_schedule,
                 )
             )
         elif auto_update_file.exists():
             self.print_warning(
                 "CI configuration",
-                "An `auto-update.yml` file was found in the workflows folder, please remove it",
+                "`auto_update` is disabled in .meta.toml, but an `auto-update.yml` "
+                "file was found in the workflows folder, please remove it",
             )
 
         if (self.path / "dependabot.yml").exists():

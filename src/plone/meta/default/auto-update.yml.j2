@@ -3,8 +3,9 @@ permissions: {}
 
 on:
   schedule:
-    # Every Monday at 05:00 UTC
-    - cron: "0 5 * * 1"
+    # Every Saturday at %(time)s UTC; the time comes from the package name,
+    # so the repositories do not all run at once.
+    - cron: "%(cron)s"
   workflow_dispatch:
 
 jobs:
@@ -17,7 +18,7 @@ jobs:
     uses: plone/meta/.github/workflows/auto-update.yml@%(ref)s
 
 ##
-# This workflow opens a pull request each week when a new plone.meta release
+# This workflow opens a pull request when a new plone.meta release
 # changes the configuration files.  To disable it, add in .meta.toml:
 # [github]
 # auto_update = false

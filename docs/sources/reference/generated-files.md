@@ -92,7 +92,7 @@ Only generated for GitHub-hosted repositories.
 
 **Template:** {file}`auto-update.yml.j2`
 
-**Purpose:** Weekly workflow that runs `config-package` from the latest plone.meta release and opens a pull request with the changes.
+**Purpose:** Periodic workflow that runs `config-package` from the latest plone.meta release and opens a pull request with the changes.
 It calls the reusable {file}`auto-update.yml` workflow of plone/meta.
 Generated when `[github] auto_update` is enabled (the default).
 

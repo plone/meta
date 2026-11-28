@@ -80,13 +80,47 @@ class TestAutoUpdate:
         )
         assert "auto-update.yml@2.13.1" in workflow_file.read_text()
 
-    def test_disabled(self, package_config, capsys):
+    def test_disabled(self, package_config):
         self._set_github_option(package_config, "auto_update = false")
         package_config.gha_workflows()
         github = package_config.path / ".github"
         assert not (github / "workflows" / "auto-update.yml").exists()
         dependabot = (github / "dependabot.yml").read_text()
         assert "open-pull-requests-limit" not in dependabot
+
+    def test_schedule_from_package_name(self, package_config):
+        schedule = package_config.auto_update_schedule
+        minute, hour, *_rest, day = schedule["cron"].split()
+        assert day == "6"
+        assert 1 <= int(minute) <= 59
+        assert 4 <= int(hour) <= 15
+        assert schedule == package_config.auto_update_schedule
+        package_config.gha_workflows()
+        workflow_file = (
+            package_config.path / ".github" / "workflows" / "auto-update.yml"
+        )
+        content = workflow_file.read_text()
+        assert f'cron: "{schedule["cron"]}"' in content
+        assert f"Every Saturday at {schedule['time']} UTC" in content
+
+    def test_schedule_differs_per_package(self, package_config):
+        crons = set()
+        for name in ("plone.api", "plone.batching", "Products.CMFPlone"):
+            package_config.server_url = f"https://github.com/plone/{name}"
+            crons.add(package_config.auto_update_schedule["cron"])
+        assert len(crons) == 3
+
+    def test_schedule_same_for_all_urls(self, package_config):
+        crons = set()
+        for url in (
+            "https://github.com/plone/plone.api",
+            "https://github.com/plone/plone.api.git",
+            "git@github.com:plone/plone.api.git",
+            "git@github.com:plone.api.git",
+        ):
+            package_config.server_url = url
+            crons.add(package_config.auto_update_schedule["cron"])
+        assert len(crons) == 1
 
     def test_disabled_warns_about_existing_file(self, package_config, capsys):
         workflows = package_config.path / ".github" / "workflows"
