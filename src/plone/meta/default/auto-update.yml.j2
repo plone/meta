@@ -3,10 +3,15 @@ permissions: {}
 
 on:
   schedule:
-    # Every Saturday at %(time)s UTC; the time comes from the package name,
+    # Every Saturday at %(time)s UTC; the time comes from the repository name,
     # so the repositories do not all run at once.
     - cron: "%(cron)s"
   workflow_dispatch:
+
+# A run started by hand must not overlap the scheduled one.
+concurrency:
+  group: auto-update
+  cancel-in-progress: false
 
 jobs:
   auto-update:
@@ -21,5 +26,5 @@ jobs:
 # This workflow opens a pull request when a new plone.meta release
 # changes the configuration files.  To disable it, add in .meta.toml:
 # [github]
-# auto_update = false
+# auto_config_package = false
 ##

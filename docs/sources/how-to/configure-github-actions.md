@@ -124,13 +124,15 @@ Every Saturday it runs `config-package` from the latest plone.meta release on th
 The time of day comes from the repository name, so the repositories do not all run at once.
 When that changes the configuration files, it opens a pull request and runs the {file}`meta.yml` and {file}`test-matrix.yml` workflows for it.
 Their results show on the pull request as `auto-update` statuses.
-You can also start it by hand from the Actions tab.
+You can also start it by hand from the Actions tab, on the default branch.
+It always uses the reusable workflow from the `2.x` branch of plone/meta, also when `[github] ref` pins the other workflows to a release.
 
 While the pull request is open, each run merges the default branch into it and adds a commit, so you can see what each release changes.
 You can push your own commits to it too.
 When the merge conflicts, or would change files in {file}`.github/workflows`, the run adds a comment to the pull request and waits until you merge the default branch into it by hand.
 
-Dependabot then only opens security updates, and pre-commit.ci updates quarterly, the least often it allows.
+pre-commit.ci then updates quarterly, the least often it allows.
+Dependabot checks the GitHub Actions monthly instead of weekly; it still has to, because this workflow cannot change {file}`.github/workflows`.
 
 The workflow uses `GITHUB_TOKEN`, so:
 
@@ -140,11 +142,11 @@ The workflow uses `GITHUB_TOKEN`, so:
 - Workflows that only run on `pull_request` do not start for its pull requests.
   Close and reopen the pull request to run them.
 
-To keep the Dependabot and pre-commit.ci updates instead:
+To keep the monthly pre-commit.ci and weekly Dependabot updates instead:
 
 ```toml
 [github]
-auto_update = false
+auto_config_package = false
 ```
 
 ## Add extra workflow jobs

@@ -441,7 +441,7 @@ class PackageConfiguration:
             self._detect_setup_py_for_package_config(), use_test_matrix
         )
 
-        options["auto_update"] = self.auto_update
+        options["auto_config_package"] = self.auto_config_package
 
         return self.copy_with_meta(
             "pre-commit-config.yaml.j2",
@@ -703,17 +703,17 @@ class PackageConfiguration:
         return False
 
     @cached_property
-    def auto_update(self):
+    def auto_config_package(self):
         """Whether the weekly auto-update workflow is used.
 
         Only for GitHub repositories; on by default.
         """
         if not self.is_github:
             return False
-        return self.cfg_option("github", "auto_update", True) is not False
+        return self.cfg_option("github", "auto_config_package", True) is not False
 
     @property
-    def auto_update_schedule(self):
+    def auto_config_package_schedule(self):
         """Saturday cron schedule for the auto-update workflow.
 
         The minute and hour come from the repository name, so that the
@@ -801,24 +801,26 @@ class PackageConfiguration:
         dependabot = self.copy_with_meta(
             "dependabot.yml.j2",
             destination=github_folder / "dependabot.yml",
-            auto_update=self.auto_update,
+            auto_config_package=self.auto_config_package,
         )
         files.append(dependabot)
 
-        auto_update_file = workflows_folder / "auto-update.yml"
-        if self.auto_update:
+        auto_config_package_file = workflows_folder / "auto-update.yml"
+        if self.auto_config_package:
             files.append(
                 self.copy_with_meta(
                     "auto-update.yml.j2",
-                    destination=auto_update_file,
-                    ref=options["ref"],
-                    **self.auto_update_schedule,
+                    destination=auto_config_package_file,
+                    # Not `[github] ref`: older releases do not have this
+                    # reusable workflow, and it runs the latest plone.meta anyway.
+                    ref=GHA_DEFAULT_REF,
+                    **self.auto_config_package_schedule,
                 )
             )
-        elif auto_update_file.exists():
+        elif auto_config_package_file.exists():
             self.print_warning(
                 "CI configuration",
-                "`auto_update` is disabled in .meta.toml, but an `auto-update.yml` "
+                "`auto_config_package` is disabled in .meta.toml, but an `auto-update.yml` "
                 "file was found in the workflows folder, please remove it",
             )
 

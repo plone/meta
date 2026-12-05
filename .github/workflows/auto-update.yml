@@ -49,6 +49,7 @@ jobs:
       action: ${{ steps.result.outputs.action }}
       version: ${{ steps.result.outputs.version }}
       workflows-changed: ${{ steps.result.outputs.workflows-changed }}
+      tip: ${{ steps.result.outputs.tip }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,26 +59,45 @@ jobs:
         uses: plone/meta/.github/actions/setup_uv@2.x
       - name: Prepare the branch
         run: |
+          # The pull request goes to the default branch, so it is built from there.
+          default=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+          if [ "$GITHUB_REF" != "refs/heads/$default" ]; then
+            echo "::error::Run this workflow on the default branch ($default), not on $GITHUB_REF."
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "$BOT_EMAIL"
-          start=$(git branch --show-current)
           base=$(git rev-parse HEAD)
           echo "BASE=$base" >> "$GITHUB_ENV"
-          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
-          [ -n "$pr" ] || exit 0
-          git fetch -q origin "$BRANCH"
-          git checkout -q -b "$BRANCH" FETCH_HEAD
+          # The branch as this run sees it.  The second job only replaces the
+          # branch when it is still there, so commits pushed in between are kept.
+          tip=""
+          if git fetch -q origin "$BRANCH" 2>/dev/null; then
+            tip=$(git rev-parse FETCH_HEAD)
+            echo "TIP=$tip" >> "$GITHUB_ENV"
+          fi
+          # A pull request from a fork can have the same branch name: skip those.
+          pr=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          echo "PR=$pr" >> "$GITHUB_ENV"
+          [ -n "$pr" ] && [ -n "$tip" ] || exit 0
+          git checkout -q -b "$BRANCH" "$tip"
+          others=""
+          if git log --format=%ae "$base..$tip" | grep -qvFx "$BOT_EMAIL"; then
+            # Someone else added commits to the branch: never throw those away.
+            others=true
+            echo "OTHERS=true" >> "$GITHUB_ENV"
+          fi
           # GITHUB_TOKEN cannot push changes to .github/workflows, also not in a merge.
-          if git merge -q --no-edit "${start:-$base}" && git diff --quiet FETCH_HEAD HEAD -- .github/workflows; then
+          if git merge -q --no-edit "$default" && git diff --quiet "$tip" HEAD -- .github/workflows; then
             echo "STACK=true" >> "$GITHUB_ENV"
-            echo "TIP=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
             exit 0
           fi
           git merge --abort 2>/dev/null || true
-          git checkout -qf "${start:-$base}"
+          git checkout -qf "$default"
           git branch -q -D "$BRANCH"
           # Start the branch again, unless someone else added commits to it.
-          if git log --format=%ae "$base..FETCH_HEAD" | grep -qvFx "$BOT_EMAIL"; then
+          if [ -n "$others" ]; then
             echo "ACTION=blocked" >> "$GITHUB_ENV"
           fi
       - name: Run config-package
@@ -100,7 +120,9 @@ jobs:
           git add -A
           # The news entry and the commit-id in .meta.toml always change,
           # so leave them out when comparing with the default branch.
-          if git diff --cached --quiet "$BASE" -- . ':!news' ':!.meta.toml' && [ -z "$WORKFLOWS_CHANGED" ]; then
+          # Close the pull request only when it has no commits from other people:
+          # their commits could change just those files.
+          if git diff --cached --quiet "$BASE" -- . ':!news' ':!.meta.toml' && [ -z "$WORKFLOWS_CHANGED" ] && [ -z "$OTHERS" ]; then
             echo "The configuration is up to date with plone.meta $VERSION." >> "$GITHUB_STEP_SUMMARY"
             echo "ACTION=close" >> "$GITHUB_ENV"
             exit 0
@@ -115,8 +137,10 @@ jobs:
           if [ -n "$STACK" ]; then
             echo "ACTION=push" >> "$GITHUB_ENV"
             git bundle create -q "$RUNNER_TEMP/auto-update.bundle" "$BRANCH" --not "$BASE" "$TIP"
-          elif git fetch -q origin "$BRANCH" 2>/dev/null && [ "$(git rev-parse FETCH_HEAD^{tree})" = "$(git rev-parse HEAD^{tree})" ]; then
-            # A branch left over from a closed pull request, with the same content.
+          elif [ -n "$TIP" ] && [ "$(git rev-parse "$TIP^{tree}")" = "$(git rev-parse HEAD^{tree})" ] \
+              && { [ -z "$PR" ] || git merge-base --is-ancestor "$BASE" "$TIP"; }; then
+            # The branch has the same content already.  An open pull request must
+            # also contain the default branch, or it would show a conflict.
             echo "Branch $BRANCH is up to date already." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "ACTION=force-push" >> "$GITHUB_ENV"
@@ -136,6 +160,7 @@ jobs:
             echo "action=${ACTION:-none}"
             echo "version=$VERSION"
             echo "workflows-changed=$WORKFLOWS_CHANGED"
+            echo "tip=$TIP"
           } >> "$GITHUB_OUTPUT"
 
   pull-request:
@@ -156,6 +181,7 @@ jobs:
       ACTION: ${{ needs.config-package.outputs.action }}
       VERSION: ${{ needs.config-package.outputs.version }}
       WORKFLOWS_CHANGED: ${{ needs.config-package.outputs.workflows-changed }}
+      TIP: ${{ needs.config-package.outputs.tip }}
     steps:
       - name: Check the result of the first job
         run: |
@@ -168,20 +194,33 @@ jobs:
             exit 1
           fi
           case "$WORKFLOWS_CHANGED" in ""|true) ;; *) exit 1 ;; esac
-          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if ! [[ "$TIP" =~ ^([0-9a-f]{40})?$ ]]; then
+            echo "::error::Unexpected commit: $TIP"
+            exit 1
+          fi
+          # A pull request from a fork can have the same branch name: skip those.
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
           echo "PR=$pr" >> "$GITHUB_ENV"
       - name: Ask to merge by hand
         if: env.ACTION == 'blocked' && env.PR != ''
         run: |
           message="Could not merge the default branch into this pull request: it conflicts, or it changes files in \`.github/workflows\`, which this workflow cannot push. Please merge it by hand; the next run continues from there."
           echo "$message" >> "$GITHUB_STEP_SUMMARY"
-          # Comment once, not every week.
-          if [ "$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments --jq '.comments[-1].body // empty')" != "$message" ]; then
+          # Comment once, not every week, also when others commented since.
+          if ! gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments \
+              | jq -e --arg message "$message" 'any(.comments[]; .body == $message)' > /dev/null; then
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$message"
           fi
       - name: Close the pull request
         if: env.ACTION == 'close' && env.PR != ''
         run: |
+          # Only delete the branch as the first job saw it: someone may have pushed since.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)
+          if [ "$current" != "$TIP" ]; then
+            echo "::warning::Branch $BRANCH changed during this run; the next run continues from there."
+            exit 0
+          fi
           gh pr close "$PR" --repo "$GITHUB_REPOSITORY" --delete-branch --comment "The configuration is up to date with plone.meta $VERSION now."
       - uses: actions/checkout@v7
         if: env.ACTION == 'push' || env.ACTION == 'force-push'
@@ -194,15 +233,18 @@ jobs:
         if: env.ACTION == 'push' || env.ACTION == 'force-push'
         run: |
           if [ "$ACTION" = push ]; then
-            # The commits in the bundle build on the current branch.
+            # The commits in the bundle build on the branch as the first job saw it.
             git fetch -q --depth=1 origin "$BRANCH"
-            force=""
-          else
-            force="--force"
+            if [ "$(git rev-parse FETCH_HEAD)" != "$TIP" ]; then
+              echo "::error::Branch $BRANCH changed during this run; the next run continues from there."
+              exit 1
+            fi
           fi
           git fetch -q "$RUNNER_TEMP/auto-update.bundle" "$BRANCH"
           sha=$(git rev-parse FETCH_HEAD)
-          git push -q $force origin "$sha:refs/heads/$BRANCH"
+          # Only replace the branch as the first job saw it, or create it when
+          # there was none, so commits pushed in the meantime are never lost.
+          git push -q --force-with-lease="refs/heads/$BRANCH:$TIP" origin "$sha:refs/heads/$BRANCH"
           echo "SHA=$sha" >> "$GITHUB_ENV"
       - name: Open or update the pull request
         if: env.ACTION == 'push' || env.ACTION == 'force-push'
@@ -234,6 +276,8 @@ jobs:
           fi
       - name: Run CI for the branch
         if: env.ACTION == 'push' || env.ACTION == 'force-push'
+        # Shorter than the job, so the next step still runs.
+        timeout-minutes: 170
         run: |
           set_status() {  # workflow, state, run id, description
             gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
@@ -269,4 +313,19 @@ jobs:
             else
               set_status "$workflow" failure "$id" "Failed"
             fi
+          done
+      - name: Mark the CI runs that were not followed to the end
+        # A pending status left behind would block a merge where it is required.
+        if: (failure() || cancelled()) && env.SHA != ''
+        run: |
+          # A status the stopped step was still sending can arrive a moment later.
+          sleep 10
+          # The newest status of each auto-update context, when it is still pending.
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
+            --jq '[.[] | select(.context | startswith("auto-update / "))] | group_by(.context)[]
+                  | max_by(.id) | select(.state == "pending") | [.context, .target_url] | @tsv' \
+          | while IFS=$'\t' read -r context url; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+              -f context="$context" -f state=error -f description="Not followed to the end" \
+              -f target_url="$url" < /dev/null > /dev/null
           done

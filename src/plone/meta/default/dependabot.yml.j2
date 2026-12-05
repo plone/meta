@@ -4,12 +4,13 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
+{% if auto_config_package %}
+      # The auto-update workflow cannot change .github/workflows, so
+      # Dependabot still updates the actions there, once a month.
+      interval: "monthly"
+{% else %}
       # Check for updates to GitHub Actions every week
       interval: "weekly"
+{% endif %}
     cooldown:
       default-days: 7
-{% if auto_update %}
-    # The auto-update workflow brings the updates via plone.meta,
-    # so only security updates are opened by Dependabot.
-    open-pull-requests-limit: 0
-{% endif %}

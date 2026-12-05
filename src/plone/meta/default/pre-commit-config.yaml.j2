@@ -1,6 +1,6 @@
 ci:
     autofix_prs: false
-{% if auto_update %}
+{% if auto_config_package %}
     # The auto-update workflow brings the updates via plone.meta;
     # pre-commit.ci cannot turn autoupdate off, quarterly is the least often.
     autoupdate_schedule: quarterly
