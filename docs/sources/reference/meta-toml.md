@@ -73,6 +73,11 @@ Managed by plone.meta itself. Do not edit manually.
 `extra_lines`
 : Additional YAML appended to the workflow file.
 
+`auto_config_package`
+: Generate the {file}`auto-update.yml` workflow, which opens a pull request with the changes of the latest plone.meta release.
+  It also makes pre-commit.ci update quarterly and Dependabot monthly.
+  Default: `true`.
+
 ## `[gitlab]`
 
 `jobs`

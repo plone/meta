@@ -1,0 +1,331 @@
+# Workflow meant to be used by external repositories
+# that are configured with this `meta` repository.
+#
+# It runs `config-package` from the latest plone.meta release on the
+# repository and opens a pull request with the changes.  While that pull
+# request is open, each run merges the default branch into it and adds a
+# commit, so it shows the changes of each release and keeps commits that
+# people push to it.
+#
+# `config-package` and the packages it needs come from PyPI, so they run in a
+# job that can only read the repository.  It hands its commits as a git bundle
+# to a second job, which has the write permissions and runs no downloaded code.
+#
+# The pull request is made with `GITHUB_TOKEN`, which brings two limits:
+# - It cannot change files in `.github/workflows`. Changes to those are left
+#   out, and the pull request says that `config-package` has to be run by hand.
+# - Pushes and pull requests made with it do not start other workflows, so the
+#   `meta.yml` and `test-matrix.yml` workflows are started with
+#   `workflow_dispatch` instead.  Runs started that way do not show on the pull
+#   request, so the job waits for them and reports each one as a commit status.
+#
+# The repository (or organization) must allow GitHub Actions to create pull
+# requests: Settings > Actions > General > Workflow permissions.
+name: Auto-update
+on:
+  # allow this workflow to be called
+  # by other workflows from other repositories
+  workflow_call:
+
+permissions: {}
+
+env:
+  BRANCH: plone-meta-auto-update
+  BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  config-package:
+    name: Update configuration files
+    runs-on: ubuntu-latest
+    # Scheduled workflows can also run in forks; only update the repository itself.
+    if: ${{ !github.event.repository.fork }}
+    # Read only: this job runs code from PyPI.
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      action: ${{ steps.result.outputs.action }}
+      version: ${{ steps.result.outputs.version }}
+      workflows-changed: ${{ steps.result.outputs.workflows-changed }}
+      tip: ${{ steps.result.outputs.tip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The whole history, to merge the default branch into the open pull request.
+          fetch-depth: 0
+      - name: Install uv
+        uses: plone/meta/.github/actions/setup_uv@2.x
+      - name: Prepare the branch
+        run: |
+          # The pull request goes to the default branch, so it is built from there.
+          default=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+          if [ "$GITHUB_REF" != "refs/heads/$default" ]; then
+            echo "::error::Run this workflow on the default branch ($default), not on $GITHUB_REF."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "$BOT_EMAIL"
+          base=$(git rev-parse HEAD)
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          # The branch as this run sees it.  The second job only replaces the
+          # branch when it is still there, so commits pushed in between are kept.
+          tip=""
+          if git fetch -q origin "$BRANCH" 2>/dev/null; then
+            tip=$(git rev-parse FETCH_HEAD)
+            echo "TIP=$tip" >> "$GITHUB_ENV"
+          fi
+          # A pull request from a fork can have the same branch name: skip those.
+          pr=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          echo "PR=$pr" >> "$GITHUB_ENV"
+          [ -n "$pr" ] && [ -n "$tip" ] || exit 0
+          git checkout -q -b "$BRANCH" "$tip"
+          others=""
+          if git log --format=%ae "$base..$tip" | grep -qvFx "$BOT_EMAIL"; then
+            # Someone else added commits to the branch: never throw those away.
+            others=true
+            echo "OTHERS=true" >> "$GITHUB_ENV"
+          fi
+          # GITHUB_TOKEN cannot push changes to .github/workflows, also not in a merge.
+          if git merge -q --no-edit "$default" && git diff --quiet "$tip" HEAD -- .github/workflows; then
+            echo "STACK=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          git merge --abort 2>/dev/null || true
+          git checkout -qf "$default"
+          git branch -q -D "$BRANCH"
+          # Start the branch again, unless someone else added commits to it.
+          if [ -n "$others" ]; then
+            echo "ACTION=blocked" >> "$GITHUB_ENV"
+          fi
+      - name: Run config-package
+        if: env.ACTION != 'blocked'
+        run: |
+          uvx --from plone.meta@latest config-package --no-commit --branch "$BRANCH" .
+          version=$(sed -n 's/^commit-id = "\(.*\)"$/\1/p' .meta.toml)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Leave out changes to workflow files
+        if: env.ACTION != 'blocked'
+        run: |
+          if [ -n "$(git status --porcelain -- .github/workflows)" ]; then
+            echo "WORKFLOWS_CHANGED=true" >> "$GITHUB_ENV"
+            git checkout HEAD -- .github/workflows 2>/dev/null || true
+            git clean -fdq -- .github/workflows
+          fi
+      - name: Commit
+        if: env.ACTION != 'blocked'
+        run: |
+          git add -A
+          # The news entry and the commit-id in .meta.toml always change,
+          # so leave them out when comparing with the default branch.
+          # Close the pull request only when it has no commits from other people:
+          # their commits could change just those files.
+          if git diff --cached --quiet "$BASE" -- . ':!news' ':!.meta.toml' && [ -z "$WORKFLOWS_CHANGED" ] && [ -z "$OTHERS" ]; then
+            echo "The configuration is up to date with plone.meta $VERSION." >> "$GITHUB_STEP_SUMMARY"
+            echo "ACTION=close" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          # Only push when something changed, so an unchanged pull request
+          # does not run CI every week.
+          if git diff --cached --quiet; then
+            echo "Branch $BRANCH is up to date already." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -q -m "Update configuration files with plone.meta $VERSION"
+          if [ -n "$STACK" ]; then
+            echo "ACTION=push" >> "$GITHUB_ENV"
+            git bundle create -q "$RUNNER_TEMP/auto-update.bundle" "$BRANCH" --not "$BASE" "$TIP"
+          elif [ -n "$TIP" ] && [ "$(git rev-parse "$TIP^{tree}")" = "$(git rev-parse HEAD^{tree})" ] \
+              && { [ -z "$PR" ] || git merge-base --is-ancestor "$BASE" "$TIP"; }; then
+            # The branch has the same content already.  An open pull request must
+            # also contain the default branch, or it would show a conflict.
+            echo "Branch $BRANCH is up to date already." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ACTION=force-push" >> "$GITHUB_ENV"
+            git bundle create -q "$RUNNER_TEMP/auto-update.bundle" "$BRANCH" --not "$BASE"
+          fi
+      - name: Upload the commits
+        if: env.ACTION == 'push' || env.ACTION == 'force-push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: auto-update
+          path: ${{ runner.temp }}/auto-update.bundle
+          retention-days: 1
+      - name: Result
+        id: result
+        run: |
+          {
+            echo "action=${ACTION:-none}"
+            echo "version=$VERSION"
+            echo "workflows-changed=$WORKFLOWS_CHANGED"
+            echo "tip=$TIP"
+          } >> "$GITHUB_OUTPUT"
+
+  pull-request:
+    name: Update the pull request
+    needs: config-package
+    if: ${{ needs.config-package.outputs.action != 'none' }}
+    runs-on: ubuntu-latest
+    # This job has write access, so it runs no code from PyPI or from the bundle.
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+      statuses: write
+    # Waiting for the CI runs.
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ACTION: ${{ needs.config-package.outputs.action }}
+      VERSION: ${{ needs.config-package.outputs.version }}
+      WORKFLOWS_CHANGED: ${{ needs.config-package.outputs.workflows-changed }}
+      TIP: ${{ needs.config-package.outputs.tip }}
+    steps:
+      - name: Check the result of the first job
+        run: |
+          case "$ACTION" in
+            blocked|close|push|force-push) ;;
+            *) echo "::error::Unknown action: $ACTION"; exit 1 ;;
+          esac
+          if [ "$ACTION" != blocked ] && ! [[ "$VERSION" =~ ^[0-9A-Za-z.+-]+$ ]]; then
+            echo "::error::Unexpected version: $VERSION"
+            exit 1
+          fi
+          case "$WORKFLOWS_CHANGED" in ""|true) ;; *) exit 1 ;; esac
+          if ! [[ "$TIP" =~ ^([0-9a-f]{40})?$ ]]; then
+            echo "::error::Unexpected commit: $TIP"
+            exit 1
+          fi
+          # A pull request from a fork can have the same branch name: skip those.
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          echo "PR=$pr" >> "$GITHUB_ENV"
+      - name: Ask to merge by hand
+        if: env.ACTION == 'blocked' && env.PR != ''
+        run: |
+          message="Could not merge the default branch into this pull request: it conflicts, or it changes files in \`.github/workflows\`, which this workflow cannot push. Please merge it by hand; the next run continues from there."
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          # Comment once, not every week, also when others commented since.
+          if ! gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments \
+              | jq -e --arg message "$message" 'any(.comments[]; .body == $message)' > /dev/null; then
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$message"
+          fi
+      - name: Close the pull request
+        if: env.ACTION == 'close' && env.PR != ''
+        run: |
+          # Only delete the branch as the first job saw it: someone may have pushed since.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)
+          if [ "$current" != "$TIP" ]; then
+            echo "::warning::Branch $BRANCH changed during this run; the next run continues from there."
+            exit 0
+          fi
+          gh pr close "$PR" --repo "$GITHUB_REPOSITORY" --delete-branch --comment "The configuration is up to date with plone.meta $VERSION now."
+      - uses: actions/checkout@v7
+        if: env.ACTION == 'push' || env.ACTION == 'force-push'
+      - uses: actions/download-artifact@v8
+        if: env.ACTION == 'push' || env.ACTION == 'force-push'
+        with:
+          name: auto-update
+          path: ${{ runner.temp }}
+      - name: Push
+        if: env.ACTION == 'push' || env.ACTION == 'force-push'
+        run: |
+          if [ "$ACTION" = push ]; then
+            # The commits in the bundle build on the branch as the first job saw it.
+            git fetch -q --depth=1 origin "$BRANCH"
+            if [ "$(git rev-parse FETCH_HEAD)" != "$TIP" ]; then
+              echo "::error::Branch $BRANCH changed during this run; the next run continues from there."
+              exit 1
+            fi
+          fi
+          git fetch -q "$RUNNER_TEMP/auto-update.bundle" "$BRANCH"
+          sha=$(git rev-parse FETCH_HEAD)
+          # Only replace the branch as the first job saw it, or create it when
+          # there was none, so commits pushed in the meantime are never lost.
+          git push -q --force-with-lease="refs/heads/$BRANCH:$TIP" origin "$sha:refs/heads/$BRANCH"
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+      - name: Open or update the pull request
+        if: env.ACTION == 'push' || env.ACTION == 'force-push'
+        run: |
+          {
+            echo "Run \`config-package\` from plone.meta $VERSION."
+            echo
+            echo "Made by the auto-update workflow, see https://github.com/plone/meta/blob/2.x/.github/workflows/auto-update.yml."
+            echo "While this pull request is open, each run merges the default branch into it and adds a commit with the changes of the new release."
+            echo "You can push your own commits to it too."
+            if [ -n "$WORKFLOWS_CHANGED" ]; then
+              echo
+              echo "**The files in \`.github/workflows\` need an update too.**"
+              echo "This workflow cannot change those, so check out this branch, run this and push:"
+              echo
+              echo '```'
+              echo "uvx --from plone.meta==$VERSION config-package --branch current ."
+              echo '```'
+            fi
+            echo
+            echo "The \`meta.yml\` and \`test-matrix.yml\` workflows are started for this branch; their results show as the \`auto-update\` statuses below."
+            echo "Workflows that only run on \`pull_request\` do not start for pull requests made by GitHub Actions; close and reopen this pull request to run them."
+          } > "$RUNNER_TEMP/body.md"
+          title="Update configuration files with plone.meta $VERSION"
+          if [ -n "$PR" ]; then
+            gh pr edit "$PR" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+      - name: Run CI for the branch
+        if: env.ACTION == 'push' || env.ACTION == 'force-push'
+        # Shorter than the job, so the next step still runs.
+        timeout-minutes: 170
+        run: |
+          set_status() {  # workflow, state, run id, description
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+              -f context="auto-update / $1" -f state="$2" -f description="$4" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$3" > /dev/null
+          }
+          runs=""
+          for workflow in meta.yml test-matrix.yml; do
+            [ -f ".github/workflows/$workflow" ] || continue
+            if ! gh workflow run "$workflow" --ref "$BRANCH"; then
+              echo "::warning::Could not start $workflow; does it have a workflow_dispatch trigger?"
+              continue
+            fi
+            id=""
+            for _ in $(seq 30); do
+              sleep 5
+              id=$(gh run list --workflow "$workflow" --branch "$BRANCH" --event workflow_dispatch \
+                --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+              [ -n "$id" ] && break
+            done
+            if [ -z "$id" ]; then
+              echo "::warning::Could not find the run of $workflow."
+              continue
+            fi
+            set_status "$workflow" pending "$id" "Running"
+            runs="$runs $workflow:$id"
+          done
+          for run in $runs; do
+            workflow=${run%%:*}
+            id=${run#*:}
+            if gh run watch "$id" --exit-status --interval 30 > /dev/null; then
+              set_status "$workflow" success "$id" "Passed"
+            else
+              set_status "$workflow" failure "$id" "Failed"
+            fi
+          done
+      - name: Mark the CI runs that were not followed to the end
+        # A pending status left behind would block a merge where it is required.
+        if: (failure() || cancelled()) && env.SHA != ''
+        run: |
+          # A status the stopped step was still sending can arrive a moment later.
+          sleep 10
+          # The newest status of each auto-update context, when it is still pending.
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
+            --jq '[.[] | select(.context | startswith("auto-update / "))] | group_by(.context)[]
+                  | max_by(.id) | select(.state == "pending") | [.context, .target_url] | @tsv' \
+          | while IFS=$'\t' read -r context url; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+              -f context="$context" -f state=error -f description="Not followed to the end" \
+              -f target_url="$url" < /dev/null > /dev/null
+          done
