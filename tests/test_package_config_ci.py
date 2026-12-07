@@ -124,13 +124,28 @@ class TestAutoUpdate:
             crons.add(package_config.auto_config_package_schedule["cron"])
         assert len(crons) == 1
 
-    def test_disabled_warns_about_existing_file(self, package_config, capsys):
+    def test_disabled_removes_generated_file(self, package_config):
+        package_config.gha_workflows()
+        del package_config.auto_config_package  # cached
+        self._set_github_option(package_config, "auto_config_package = false")
+        with patch("plone.meta.config_package.call") as call:
+            package_config.gha_workflows()
+        call.assert_called_once_with("git", "rm", ".github/workflows/auto-update.yml")
+
+    def test_disabled_keeps_own_file(self, package_config):
         workflows = package_config.path / ".github" / "workflows"
         workflows.mkdir(parents=True)
-        (workflows / "auto-update.yml").write_text("")
+        (workflows / "auto-update.yml").write_text("name: My own workflow\n")
         self._set_github_option(package_config, "auto_config_package = false")
-        package_config.gha_workflows()
-        assert "`auto-update.yml` file was found" in capsys.readouterr().out
+        with patch("plone.meta.config_package.call") as call:
+            package_config.gha_workflows()
+        call.assert_not_called()
+
+    @pytest.mark.parametrize("value", ['"false"', "0"])
+    def test_warns_when_not_a_boolean(self, package_config, capsys, value):
+        self._set_github_option(package_config, f"auto_config_package = {value}")
+        assert package_config.auto_config_package is True
+        assert "must be `true` or `false`" in capsys.readouterr().out
 
     def test_not_for_gitlab(self, package_config):
         package_config.is_github = False

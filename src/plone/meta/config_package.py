@@ -710,7 +710,15 @@ class PackageConfiguration:
         """
         if not self.is_github:
             return False
-        return self.cfg_option("github", "auto_config_package", True) is not False
+        value = self.cfg_option("github", "auto_config_package", True)
+        if not isinstance(value, bool):
+            self.print_warning(
+                "CI configuration",
+                "`github.auto_config_package` in .meta.toml must be `true` or `false` "
+                f"(without quotes), not {value!r}. Using the default, `true`.",
+            )
+            return True
+        return value
 
     @property
     def auto_config_package_schedule(self):
@@ -817,12 +825,15 @@ class PackageConfiguration:
                     **self.auto_config_package_schedule,
                 )
             )
-        elif auto_config_package_file.exists():
-            self.print_warning(
-                "CI configuration",
-                "`auto_config_package` is disabled in .meta.toml, but an `auto-update.yml` "
-                "file was found in the workflows folder, please remove it",
-            )
+        elif (
+            auto_config_package_file.exists()
+            # Leave a workflow of the repository itself with the same name alone.
+            and "plone/meta/.github/workflows/auto-update.yml"
+            in auto_config_package_file.read_text()
+        ):
+            # It would keep running every week.
+            with change_dir(self.path):
+                call("git", "rm", ".github/workflows/auto-update.yml")
 
         if (self.path / "dependabot.yml").exists():
             self.print_warning(

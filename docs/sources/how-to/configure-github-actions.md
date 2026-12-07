@@ -149,6 +149,9 @@ To keep the monthly pre-commit.ci and weekly Dependabot updates instead:
 auto_config_package = false
 ```
 
+Then run `config-package` once, which removes the generated {file}`auto-update.yml`.
+Until that is merged, the workflow keeps running.
+
 ## Add extra workflow jobs
 
 ```toml
