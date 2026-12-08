@@ -3,9 +3,9 @@
 #
 # It runs `config-package` from the latest plone.meta release on the
 # repository and opens a pull request with the changes.  While that pull
-# request is open, each run merges the default branch into it and adds a
-# commit, so it shows the changes of each release and keeps commits that
-# people push to it.
+# request is open, each run that has new changes merges the default branch into
+# it and adds a commit, so it shows the changes of each release and keeps
+# commits that people push to it.
 #
 # `config-package` and the packages it needs come from PyPI, so they run in a
 # job that can only read the repository.  It hands its commits as a git bundle
@@ -172,6 +172,8 @@ jobs:
         with:
           name: auto-update
           path: ${{ runner.temp }}/auto-update.bundle
+          # For "Re-run all jobs".
+          overwrite: true
           retention-days: 1
       - name: Result
         id: result
@@ -274,7 +276,7 @@ jobs:
             echo "Run \`config-package\` from plone.meta $VERSION."
             echo
             echo "Made by the auto-update workflow, see https://github.com/plone/meta/blob/2.x/.github/workflows/auto-update.yml."
-            echo "While this pull request is open, each run merges the default branch into it and adds a commit with the changes of the new release."
+            echo "While this pull request is open, each run that has new changes merges the default branch into it and adds a commit."
             echo "You can push your own commits to it too."
             if [ -n "$WORKFLOWS_CHANGED" ]; then
               echo
@@ -292,8 +294,10 @@ jobs:
           title="Update configuration files with plone.meta $VERSION"
           if [ -n "$PR" ]; then
             gh pr edit "$PR" --title "$title" --body-file "$RUNNER_TEMP/body.md"
-          else
-            gh pr create --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh pr create --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
+            # Without the branch, the next run tries again.
+            git push -q --force-with-lease="refs/heads/$BRANCH:$SHA" origin ":refs/heads/$BRANCH"
+            exit 1
           fi
       - name: Run CI for the branch
         if: env.ACTION == 'push' || env.ACTION == 'force-push'

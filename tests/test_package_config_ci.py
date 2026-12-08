@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import pytest
+import subprocess
 
 
 class TestCommitAndPush:
@@ -124,13 +125,26 @@ class TestAutoUpdate:
             crons.add(package_config.auto_config_package_schedule["cron"])
         assert len(crons) == 1
 
-    def test_disabled_removes_generated_file(self, package_config):
+    @pytest.mark.parametrize("state", ["committed", "modified", "untracked"])
+    def test_disabled_removes_generated_file(self, package_config, state):
+        def git(*args):
+            identity = ("-c", "user.name=Test", "-c", "user.email=test@example.org")
+            subprocess.run(
+                ["git", *identity, *args], cwd=package_config.path, check=True
+            )
+
+        git("init", "-q")
         package_config.gha_workflows()
+        workflow = package_config.path / ".github" / "workflows" / "auto-update.yml"
+        if state != "untracked":
+            git("add", ".github")
+            git("commit", "-q", "--no-verify", "-m", "Add workflows")
+        if state == "modified":
+            workflow.write_text(workflow.read_text() + "# changed\n")
         del package_config.auto_config_package  # cached
         self._set_github_option(package_config, "auto_config_package = false")
-        with patch("plone.meta.config_package.call") as call:
-            package_config.gha_workflows()
-        call.assert_called_once_with("git", "rm", ".github/workflows/auto-update.yml")
+        package_config.gha_workflows()
+        assert not workflow.exists()
 
     def test_disabled_keeps_own_file(self, package_config):
         workflows = package_config.path / ".github" / "workflows"

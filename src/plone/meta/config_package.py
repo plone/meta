@@ -833,7 +833,15 @@ class PackageConfiguration:
         ):
             # It would keep running every week.
             with change_dir(self.path):
-                call("git", "rm", ".github/workflows/auto-update.yml")
+                call(
+                    "git",
+                    "rm",
+                    "-f",
+                    "--ignore-unmatch",
+                    ".github/workflows/auto-update.yml",
+                )
+            # git leaves the file when it is untracked.
+            auto_config_package_file.unlink(missing_ok=True)
 
         if (self.path / "dependabot.yml").exists():
             self.print_warning(

@@ -127,7 +127,7 @@ Their results show on the pull request as `auto-update` statuses.
 You can also start it by hand from the Actions tab, on the default branch.
 It always uses the reusable workflow from the `2.x` branch of plone/meta, also when `[github] ref` pins the other workflows to a release.
 
-While the pull request is open, each run merges the default branch into it and adds a commit, so you can see what each release changes.
+While the pull request is open, each run that has new changes merges the default branch into it and adds a commit, so you can see what each release changes.
 You can push your own commits to it too.
 When the merge conflicts, or would change files in {file}`.github/workflows`, the run adds a comment to the pull request and waits until you merge the default branch into it by hand.
 
