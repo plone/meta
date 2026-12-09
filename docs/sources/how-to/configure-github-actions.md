@@ -115,6 +115,43 @@ Using `"*"` as shorthand includes all currently supported Python versions for a 
 test_matrix = {"6.2" = ["*"]}
 ```
 
+## Auto-update
+
+plone.meta generates a {file}`.github/workflows/auto-update.yml` workflow.
+It keeps the repository up to date without a flood of single-update pull requests from Dependabot and pre-commit.ci: the updates come bundled in one pull request.
+
+Every Saturday it runs `config-package` from the latest plone.meta release on the repository.
+The time of day comes from the repository name, so the repositories do not all run at once.
+When that changes the configuration files, it opens a pull request and runs the {file}`meta.yml` and {file}`test-matrix.yml` workflows for it.
+Their results show on the pull request as `auto-update` statuses.
+You can also start it by hand from the Actions tab, on the default branch.
+It always uses the reusable workflow from the `2.x` branch of plone/meta, also when `[github] ref` pins the other workflows to a release.
+
+While the pull request is open, each run that has new changes merges the default branch into it and adds a commit, so you can see what each release changes.
+You can push your own commits to it too.
+When the merge conflicts, or would change files in {file}`.github/workflows`, the run adds a comment to the pull request and waits until you merge the default branch into it by hand.
+
+pre-commit.ci then updates quarterly, the least often it allows.
+Dependabot checks the GitHub Actions monthly instead of weekly; it still has to, because this workflow cannot change {file}`.github/workflows`.
+
+The workflow uses `GITHUB_TOKEN`, so:
+
+- The repository, or its organization, must allow GitHub Actions to create pull requests: {guilabel}`Settings > Actions > General > Workflow permissions`.
+- It cannot change files in {file}`.github/workflows`.
+  When those need an update, the pull request says so, with the `config-package` command to run on its branch and push.
+- Workflows that only run on `pull_request` do not start for its pull requests.
+  Close and reopen the pull request to run them.
+
+To keep the monthly pre-commit.ci and weekly Dependabot updates instead:
+
+```toml
+[github]
+auto_config_package = false
+```
+
+Then run `config-package` once, which removes the generated {file}`auto-update.yml`.
+Until that is merged, the workflow keeps running.
+
 ## Add extra workflow jobs
 
 ```toml
