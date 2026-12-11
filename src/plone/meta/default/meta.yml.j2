@@ -3,6 +3,9 @@ permissions: {}
 
 on:
   push:
+  # Pull requests from forks: the push above runs in the fork, not here.
+  # The jobs skip pull requests from this repository, the push covers them.
+  pull_request:
   workflow_dispatch:
 
 {% if env %}
@@ -23,6 +26,7 @@ env:
 jobs:
 {% for job_name in jobs %}
   %(job_name)s:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
     uses: plone/meta/.github/workflows/%(job_name)s.yml@%(ref)s
   {% if job_name == 'coverage' and os_dependencies %}
     with:

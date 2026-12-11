@@ -56,6 +56,21 @@ class TestGhaWorkflows:
         meta_ci = workflow_file.read_text()
         assert meta_ci.count(".yml@2.x") == 1  # only the circular job is added
 
+    def test_pull_requests_from_forks_only(self, package_config):
+        package_config.gha_workflows()
+        workflows_dir = package_config.path / ".github" / "workflows"
+        condition = (
+            "if: github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name != "
+            "github.event.pull_request.base.repo.full_name"
+        )
+        meta_ci = (workflows_dir / "meta.yml").read_text()
+        assert "\n  pull_request:\n" in meta_ci
+        assert meta_ci.count(condition) == meta_ci.count(".yml@2.x")
+        test_matrix = (workflows_dir / "test-matrix.yml").read_text()
+        assert "\n  pull_request:\n" in test_matrix
+        assert test_matrix.count(condition) == 1
+
 
 class TestAutoUpdate:
     def _set_github_option(self, package_config, line):
