@@ -1,0 +1,4 @@
+Run the `meta.yml` and `test-matrix.yml` jobs on pull requests from forks again.
+Since 2.6.0 they ran only on push, so a pull request from a fork showed no checks and could be merged untested.
+Pull requests from branches in the repository itself still run once, on push.
+@jladage

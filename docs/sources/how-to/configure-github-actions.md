@@ -13,6 +13,15 @@ myst:
 
 `plone.meta` generates a {file}`.github/workflows/meta.yml` file that references reusable workflows from the plone/meta repository.
 
+## When the workflows run
+
+{file}`meta.yml` and {file}`test-matrix.yml` run on every push, on pull requests from forks, and by hand ({guilabel}`Run workflow`).
+A pull request from a branch in the repository itself does not run them a second time: the push already did, and its checks show on the pull request.
+Its pull request run lists the jobs as skipped.
+
+GitHub asks a maintainer to approve the runs of first-time contributors from a fork.
+Those runs get a read-only `GITHUB_TOKEN` and no secrets.
+
 ## Select CI jobs
 
 Choose which jobs to include in {file}`meta.yml`:
