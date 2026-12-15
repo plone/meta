@@ -408,6 +408,15 @@ class TestHandleGhActions:
         assert "plone62" in result
         assert "plone61" in result
 
+    def test_runner_override_for_plone60(self, package_config):
+        package_config.meta_cfg["tox"]["test_matrix"] = {
+            "6.1": ["3.10"],
+            "6.0": ["3.9"],
+        }
+        result = package_config.handle_gh_actions()
+        assert '["3.10", "6.1 on py3.10", "py310-plone61"]' in result
+        assert '["3.9", "6.0 on py3.9", "py39-plone60", "ubuntu-24.04"]' in result
+
 
 class TestGitlabTestingMatrix:
     def test_default_matrix(self, package_config):

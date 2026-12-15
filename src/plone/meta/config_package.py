@@ -42,6 +42,13 @@ TOX_TEST_MATRIX = {
     "6.0": ["3.13", "3.12", "3.11", "3.10", "3.9"],
 }
 
+# GitHub Actions runner to use for a given Plone version, instead of the
+# default `ubuntu-latest`.  Plone 6.0 pins an old robotframework-browser, whose
+# Playwright cannot install Chromium on Ubuntu 26.04.
+GH_RUNNER_OVERRIDES = {
+    "6.0": "ubuntu-24.04",
+}
+
 MXDEV_CONSTRAINTS = "constraints-mxdev.txt"
 
 DOCKER_IMAGES = {
@@ -892,8 +899,16 @@ class PackageConfiguration:
             for py_version in sorted_versions:
                 normalized_python = self._normalized_python_version(py_version)
                 no_dot_python = self._no_dot_python_version(normalized_python)
+                config = [
+                    py_version,
+                    f"{plone_version} on {normalized_python}",
+                    f"{no_dot_python}-plone{no_dot_plone}",
+                ]
+                runner = GH_RUNNER_OVERRIDES.get(plone_version)
+                if runner:
+                    config.append(runner)
                 combinations.append(
-                    f'["{py_version}", "{plone_version} on {normalized_python}", "{no_dot_python}-plone{no_dot_plone}"]'
+                    "[" + ", ".join(f'"{item}"' for item in config) + "]"
                 )
         return "\n        - ".join(combinations)
 

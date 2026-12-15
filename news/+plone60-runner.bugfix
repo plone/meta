@@ -1,0 +1,3 @@
+Run the Plone 6.0 test jobs on `ubuntu-24.04` instead of `ubuntu-latest`.
+Its old robotframework-browser cannot install Chromium on Ubuntu 26.04.
+@mauritsvanrees
