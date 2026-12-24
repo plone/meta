@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import pytest
 import subprocess
+import tomlkit
 
 
 class TestCommitAndPush:
@@ -324,22 +325,48 @@ class TestPyproject:
         for line in text:
             assert line in final_toml_text
 
-    def test_update_classifiers(self, package_config):
+    @pytest.mark.parametrize("use_test_matrix", [True, False])
+    def test_update_classifiers(self, package_config, use_test_matrix):
         pyproject_file_path = package_config.path / "pyproject.toml"
         text = [
             "# START-MARKER-MANUAL-CONFIG",
             "[project]",
             'name="random-project"',
-            "classifiers = []",
+            "classifiers = [",
+            '    "Framework :: Plone :: 5.2",',
+            '    "Framework :: Plone :: Addon",',
+            "]",
             "# END-MARKER-MANUAL-CONFIG",
         ]
         pyproject_file_path.write_text("\n".join(text))
         # set a specific test matrix to ensure test stability
-        package_config.meta_cfg["tox"]["test_matrix"] = {"6.2": ["3.14", "3.13"]}
+        package_config.meta_cfg["tox"]["test_matrix"] = {
+            "6.2": ["3.14"],
+            "6.1": ["3.13"],
+        }
+        package_config.meta_cfg["tox"]["use_test_matrix"] = use_test_matrix
         package_config.pyproject_toml()
         final_toml_text = pyproject_file_path.read_text()
-        assert '"Programming Language :: Python :: 3.13",' in final_toml_text
-        assert '"Programming Language :: Python :: 3.14",' in final_toml_text
+        classifiers = tomlkit.parse(final_toml_text)["project"]["classifiers"]
+        expected = {
+            "Framework :: Plone :: Addon",
+            "Programming Language :: Python :: 3.13",
+            "Programming Language :: Python :: 3.14",
+        }
+        if use_test_matrix:
+            expected.update(
+                {
+                    "Framework :: Plone",
+                    "Framework :: Plone :: 6.1",
+                    "Framework :: Plone :: 6.2",
+                }
+            )
+            assert classifiers == sorted(expected)
+        else:
+            expected.add("Framework :: Plone :: 5.2")
+            assert sorted(classifiers) == sorted(expected)
+        package_config.pyproject_toml()
+        assert pyproject_file_path.read_text() == final_toml_text
 
 
 class TestSetuptoolsUpperBound:

@@ -516,6 +516,7 @@ class PackageConfiguration:
             "pyproject.toml.j2",
             **options,
         )
+        self._update_plone_classifiers_on_pyproject_toml()
         self._update_python_versions_on_pyproject_toml()
 
         files.append(filename)
@@ -534,6 +535,38 @@ class PackageConfiguration:
             end_marker = end_marker + len(f"# END-{suffix}")
             metadata = actual_pyproject[start_marker:end_marker]
         return metadata
+
+    def _update_plone_classifiers_on_pyproject_toml(self):
+        """Keep Plone trove classifiers in sync with the test matrix used."""
+        options = self._get_options_for("tox", ("test_matrix", "use_test_matrix"))
+        if options["use_test_matrix"] is False:
+            return
+
+        pyproject = self.path / "pyproject.toml"
+        config = tomlkit.parse(pyproject.read_text())
+        project = config.get("project")
+        if project is None or "classifiers" in project.get("dynamic", []):
+            return
+
+        plone_classifier = "Framework :: Plone"
+        test_matrix = get_test_matrix(options["test_matrix"])
+        expected = [plone_classifier] + [
+            f"{plone_classifier} :: {plone_version}" for plone_version in test_matrix
+        ]
+        existing = project.get("classifiers", [])
+        other_classifiers = [
+            classifier
+            for classifier in existing
+            if not re.fullmatch(
+                rf"{plone_classifier}(?: :: \d+(?:\.\d+)*)?", classifier
+            )
+        ]
+        updated = sorted(other_classifiers + expected)
+        if existing != updated:
+            classifiers = tomlkit.array().multiline(True)
+            classifiers.extend(updated)
+            project["classifiers"] = classifiers
+            pyproject.write_text(tomlkit.dumps(config))
 
     def _update_python_versions_on_pyproject_toml(self):
         """Update trove classifiers and `requires-python` on pyproject.toml
