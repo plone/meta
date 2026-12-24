@@ -231,8 +231,9 @@ jobs:
 
 ### frontend-acceptance
 
-Runs frontend acceptance (end-to-end) tests with Cypress, against servers started by the workflow.
-Screenshots and videos are uploaded as artifacts when the run fails.
+Runs frontend acceptance (end-to-end) tests with Cypress or Playwright, against servers started by the workflow.
+It uses Playwright when the working directory has a `playwright.config.*` file and no `cypress.config.*` file, and Cypress otherwise.
+When the run fails, the screenshots and videos of Cypress, or the report and traces of Playwright, are uploaded as artifacts.
 
 **Inputs:**
 
