@@ -39,3 +39,7 @@ repos:
     hooks:
     -   id: check-python-versions
         args: ['--only', 'pyproject.toml,tox.ini']
+-   repo: https://github.com/djlint/djLint
+    rev: "v1.55.10"
+    hooks:
+    -   id: djlint-jinja
