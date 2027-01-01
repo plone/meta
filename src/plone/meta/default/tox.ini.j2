@@ -25,17 +25,17 @@ envlist =
 #  """
 ##
 
-{% include 'tox-init.j2' %}
+{% include "tox-init.j2" %}
 
-{% include 'tox-qa.j2' %}
+{% include "tox-qa.j2" %}
 
-{% include 'tox-test-runner-specifics.j2' %}
+{% include "tox-test-runner-specifics.j2" %}
 
-{% include 'tox-base.j2' %}
+{% include "tox-base.j2" %}
 
-{% include 'tox-test-coverage.j2' %}
+{% include "tox-test-coverage.j2" %}
 
-{% include 'tox-plone-depending-qa.j2' %}
+{% include "tox-plone-depending-qa.j2" %}
 
 %(extra_lines)s
 ##

@@ -24,32 +24,32 @@ issue_format = "%(towncrier_issue_format)s"
 
 [[tool.towncrier.type]]
 directory = "breaking"
-name = "Breaking changes{% if changes_extension == 'rst'%}:{% endif %}"
+name = "Breaking changes{% if changes_extension == 'rst' %}:{% endif %}"
 showcontent = true
 
 [[tool.towncrier.type]]
 directory = "feature"
-name = "New features{% if changes_extension == 'rst'%}:{% endif %}"
+name = "New features{% if changes_extension == 'rst' %}:{% endif %}"
 showcontent = true
 
 [[tool.towncrier.type]]
 directory = "bugfix"
-name = "Bug fixes{% if changes_extension == 'rst'%}:{% endif %}"
+name = "Bug fixes{% if changes_extension == 'rst' %}:{% endif %}"
 showcontent = true
 
 [[tool.towncrier.type]]
 directory = "internal"
-name = "Internal{% if changes_extension == 'rst'%}:{% endif %}"
+name = "Internal{% if changes_extension == 'rst' %}:{% endif %}"
 showcontent = true
 
 [[tool.towncrier.type]]
 directory = "documentation"
-name = "Documentation{% if changes_extension == 'rst'%}:{% endif %}"
+name = "Documentation{% if changes_extension == 'rst' %}:{% endif %}"
 showcontent = true
 
 [[tool.towncrier.type]]
 directory = "tests"
-name = "Tests{% if changes_extension == 'rst'%}:{% endif %}"
+name = "Tests{% if changes_extension == 'rst' %}:{% endif %}"
 showcontent = true
 %(towncrier_extra_lines)s
 {% endif %}
