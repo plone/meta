@@ -36,7 +36,20 @@ jobs:
           node-version: ${{ inputs.node-version }}
           working-directory: ${{ inputs.working-directory }}
 
+      # Volto 20 has no Cypress: its add-ons use Playwright, and install the
+      # browser in `make ci-acceptance-test`.
+      - name: Check if the tests use Cypress or Playwright
+        id: runner
+        shell: bash
+        run: |
+          if compgen -G "playwright.config.*" > /dev/null && ! compgen -G "cypress.config.*" > /dev/null; then
+            echo "name=playwright" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=cypress" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Cache Cypress Binary
+        if: steps.runner.outputs.name == 'cypress'
         id: cache-cypress-binary
         uses: actions/cache@v6
         with:
@@ -44,7 +57,7 @@ jobs:
           key: Cypress-binary-${{ inputs.node-version }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install Cypress if not in cache
-        if: steps.cache-cypress-binary.outputs.cache-hit != 'true'
+        if: steps.runner.outputs.name == 'cypress' && steps.cache-cypress-binary.outputs.cache-hit != 'true'
         working-directory: ${{ inputs.working-directory }}/core/packages/volto
         shell: bash
         run: |
@@ -88,14 +101,23 @@ jobs:
 
       # Upload Cypress screenshots
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && steps.runner.outputs.name == 'cypress'
         with:
           name: cypress-screenshots-acceptance
           path: acceptance/cypress/screenshots
 
       # Upload Cypress videos
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && steps.runner.outputs.name == 'cypress'
         with:
           name: cypress-videos-acceptance
           path: acceptance/cypress/videos
+
+      # Upload Playwright report and traces
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.runner.outputs.name == 'playwright'
+        with:
+          name: playwright-results-acceptance
+          path: |
+            ${{ inputs.working-directory }}/acceptance/results
+            ${{ inputs.working-directory }}/playwright-report
