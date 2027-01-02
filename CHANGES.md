@@ -9,6 +9,24 @@
 
 <!-- towncrier release notes start -->
 
+## 2.15.0 (2027-01-02)
+
+
+### New features:
+
+- Sync Plone trove classifiers (in pyproject.toml) with what is defined in the test matrix @gforcada [#452](https://github.com/plone/meta/issues/452)
+
+
+### Bug fixes:
+
+- Run the `meta.yml` and `test-matrix.yml` jobs on pull requests from forks again.
+  Since 2.6.0 they ran only on push, so a pull request from a fork showed no checks and could be merged untested.
+  Pull requests from branches in the repository itself still run once, on push.
+  @jladage [#372](https://github.com/plone/meta/issues/372)
+- Run the Plone 6.0 test jobs on `ubuntu-24.04` instead of `ubuntu-latest`.
+  Its old robotframework-browser cannot install Chromium on Ubuntu 26.04.
+  @mauritsvanrees 
+
 ## 2.14.0 (2026-12-10)
 
 
